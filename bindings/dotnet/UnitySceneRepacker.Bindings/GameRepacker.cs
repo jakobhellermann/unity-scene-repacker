@@ -151,6 +151,14 @@ public sealed class RepackResult(byte[] bundle, byte[]? sceneBundle, byte[]? cat
     public RepackStats Stats { get; } = stats;
 }
 
+public sealed class CompatOptions {
+    /// <summary>Sorting layer ids of the target game, in the order of <c>SortingLayer.layers</c>.</summary>
+    public IReadOnlyList<int> TargetSortingLayers { get; set; } = [];
+
+    /// <summary>Maps sorting layer ids of the game to ids in <see cref="TargetSortingLayers"/>.</summary>
+    public IReadOnlyDictionary<int, int> SortingLayerMap { get; set; } = new Dictionary<int, int>();
+}
+
 /// <summary>How <see cref="GameRepacker.BuildFileBundle"/> and <see cref="GameRepacker.BuildAddressablesBundle"/> build a bundle.</summary>
 public sealed class BuildBundleOptions {
     public IReadOnlyList<RewriteRule> RewriteRules { get; set; } = [];
@@ -175,6 +183,12 @@ public sealed class GameInfo(string bundleVersion, string unityVersion) {
     public string BundleVersion { get; } = bundleVersion;
 
     public string UnityVersion { get; } = unityVersion;
+}
+
+public readonly struct SortingLayerInfo(string name, int id) {
+    public string Name { get; } = name;
+
+    public int Id { get; } = id;
 }
 
 /// <summary>A change to a bundle's bytes that keeps their size.</summary>
@@ -322,18 +336,48 @@ public sealed unsafe class GameRepacker : IDisposable {
         return new GameInfo(TakeString(bundleVersion), TakeString(unityVersion));
     }
 
+    /// <summary>The game's sorting layers, in the order of <c>SortingLayer.layers</c>.</summary>
+    /// <exception cref="RepackException"/>
+    public SortingLayerInfo[] SortingLayers() {
+        var handle = Handle();
+        byte* error = null;
+        var lines = NativeMethods.sorting_layers(handle, &error);
+        ThrowIfError(error);
+
+        return TakeString(lines).Split(['\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => {
+                var tab = line.IndexOf('\t');
+                return new SortingLayerInfo(line.Substring(tab + 1), int.Parse(line.Substring(0, tab), CultureInfo.InvariantCulture));
+            })
+            .ToArray();
+    }
+
     /// <summary>Patches that make the objects of one of the game's bundles readable by an older Unity, in the order of their offsets.</summary>
     /// <param name="bundlePath">The bundle, which has to be stored uncompressed.</param>
     /// <param name="targetVersion">The Unity version reading the bundle, e.g. <c>2020.2.2f1</c>.</param>
+    /// <param name="options">Sorting layers to remap.</param>
     /// <exception cref="RepackException"/>
-    public BytePatch[] CompatPatches(string bundlePath, string targetVersion) {
+    public BytePatch[] CompatPatches(string bundlePath, string targetVersion, CompatOptions? options = null) {
+        options ??= new CompatOptions();
         var handle = Handle();
         byte* error = null;
         int count;
         CPatch* patches;
+        var targetIndices = options.TargetSortingLayers
+            .Select((id, index) => (id, index))
+            .ToDictionary(layer => layer.id, layer => checked((short)layer.index));
+        var sortingLayers = options.SortingLayerMap
+            .Select(layer => {
+                if (!targetIndices.TryGetValue(layer.Value, out var index)) {
+                    throw new ArgumentException($"sorting layer {layer.Value} is not in {nameof(CompatOptions.TargetSortingLayers)}", nameof(options));
+                }
+                return new CSortingLayerRemap { from = layer.Key, id = layer.Value, index = index };
+            })
+            .ToArray();
         fixed (byte* pathPtr = Utf8(bundlePath))
-        fixed (byte* versionPtr = Utf8(targetVersion)) {
-            NativeMethods.compat_patches(handle, pathPtr, versionPtr, &error, &count, &patches);
+        fixed (byte* versionPtr = Utf8(targetVersion))
+        fixed (CSortingLayerRemap* sortingLayersPtr = sortingLayers) {
+            NativeMethods.compat_patches(handle, pathPtr, versionPtr, sortingLayers.Length, sortingLayersPtr, &error, &count, &patches);
         }
         ThrowIfError(error);
 
@@ -353,9 +397,10 @@ public sealed unsafe class GameRepacker : IDisposable {
     /// </summary>
     /// <param name="bundlePath">The bundle, which has to be stored uncompressed.</param>
     /// <param name="targetVersion">The Unity version reading the bundle, e.g. <c>2020.2.2f1</c>.</param>
+    /// <param name="options">See <see cref="CompatPatches"/>.</param>
     /// <exception cref="RepackException"/>
-    public UnityFsV8AsV7Stream OpenV8AsV7(string bundlePath, string targetVersion) {
-        var patches = CompatPatches(bundlePath, targetVersion);
+    public UnityFsV8AsV7Stream OpenV8AsV7(string bundlePath, string targetVersion, CompatOptions? options = null) {
+        var patches = CompatPatches(bundlePath, targetVersion, options);
 
         var file = new FileStream(bundlePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         try {

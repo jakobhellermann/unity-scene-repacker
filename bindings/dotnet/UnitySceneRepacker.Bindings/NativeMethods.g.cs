@@ -50,11 +50,17 @@ namespace UnitySceneRepacker
         internal static extern void build_bundle(Game* game, byte* source, CBuildBundleOptions* options, byte** error, int* bundle_size, byte** bundle_data);
 
         /// <summary>
+        ///  The game's sorting layers, as lines of `&lt;id&gt;\t&lt;name&gt;`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "sorting_layers", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern byte* sorting_layers(Game* game, byte** error);
+
+        /// <summary>
         ///  Patches that make the objects of the bundle at `bundle_path`, a bundle of `game`, readable
         ///  by Unity `target_version` (see `rabex_convert::compat`), to be freed with `free_patches`.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "compat_patches", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern void compat_patches(Game* game, byte* bundle_path, byte* target_version, byte** error, int* patch_count, CPatch** patches);
+        internal static extern void compat_patches(Game* game, byte* bundle_path, byte* target_version, int sorting_layer_count, CSortingLayerRemap* sorting_layers, byte** error, int* patch_count, CPatch** patches);
 
         [DllImport(__DllName, EntryPoint = "free_patches", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void free_patches(int count, CPatch* patches);
@@ -162,6 +168,17 @@ namespace UnitySceneRepacker
         ///  the engine version the bundle declares, null for the game's
         /// </summary>
         public byte* target_version;
+    }
+
+    /// <summary>
+    ///  Replaces sorting layer `from` with `id`, which is at `index` in the target game's sorting layers.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct CSortingLayerRemap
+    {
+        public int from;
+        public int id;
+        public short index;
     }
 
     /// <summary>

@@ -1,10 +1,12 @@
 #![allow(clippy::missing_safety_doc)]
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::io::Cursor;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use indexmap::IndexMap;
+use rabex_convert::compat::SortingLayer;
 use rabex_env::Environment;
 use rabex_env::resolver::GameFiles;
 use unity_scene_repacker::bundle_file::{BundleOptions, BundleSource, bundle_file};
@@ -467,6 +469,14 @@ unsafe fn scenes(json: *const c_char) -> Result<Vec<String>> {
     json5::from_str(json).context("error parsing the scenes")
 }
 
+/// Replaces sorting layer `from` with `id`, which is at `index` in the target game's sorting layers.
+#[repr(C)]
+pub struct CSortingLayerRemap {
+    pub from: i32,
+    pub id: i32,
+    pub index: i16,
+}
+
 /// A change to a bundle's bytes that keeps their size.
 #[repr(C)]
 pub struct CPatch {
@@ -476,6 +486,30 @@ pub struct CPatch {
     pub data: *mut u8,
 }
 
+/// The game's sorting layers, as lines of `<id>\t<name>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sorting_layers(
+    game: *const Game,
+    error: *mut *const c_char,
+) -> *mut c_char {
+    let game = unsafe { &*game };
+    let result = (|| -> Result<CString> {
+        let layers = game.env.tag_manager()?.m_SortingLayers;
+        let lines: String = layers
+            .iter()
+            .map(|layer| format!("{}\t{}\n", layer.uniqueID as i32, layer.name))
+            .collect();
+        Ok(CString::new(lines)?)
+    })();
+    match result {
+        Ok(lines) => lines.into_raw(),
+        Err(e) => {
+            unsafe { *error = error_string(e) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
 /// Patches that make the objects of the bundle at `bundle_path`, a bundle of `game`, readable
 /// by Unity `target_version` (see `rabex_convert::compat`), to be freed with `free_patches`.
 #[unsafe(no_mangle)]
@@ -483,6 +517,8 @@ pub unsafe extern "C" fn compat_patches(
     game: *const Game,
     bundle_path: *const c_char,
     target_version: *const c_char,
+    sorting_layer_count: c_int,
+    sorting_layers: *const CSortingLayerRemap,
     error: *mut *const c_char,
     patch_count: *mut c_int,
     patches: *mut *mut CPatch,
@@ -492,14 +528,35 @@ pub unsafe extern "C" fn compat_patches(
         let result = (|| -> Result<_> {
             let path = CStr::from_ptr(bundle_path).to_str()?;
             let target = CStr::from_ptr(target_version).to_str()?.parse()?;
+            let sorting_layers = match sorting_layer_count {
+                0 => HashMap::new(),
+                count => std::slice::from_raw_parts(sorting_layers, usize::try_from(count)?)
+                    .iter()
+                    .map(|remap| {
+                        (
+                            remap.from,
+                            SortingLayer {
+                                id: remap.id,
+                                index: remap.index,
+                            },
+                        )
+                    })
+                    .collect(),
+            };
 
             let file = std::fs::File::open(path).with_context(|| format!("opening {path}"))?;
             // the bundle is a game file, which nothing writes while the game runs
             let bundle = memmap2::Mmap::map(&file)?;
 
             let source = game.env.unity_version()?;
-            rabex_convert::compat::bundle_patches(&bundle, source, &target, &game.env.tpk)
-                .with_context(|| format!("patching {path}"))
+            rabex_convert::compat::bundle_patches(
+                &bundle,
+                source,
+                &target,
+                &game.env.tpk,
+                &sorting_layers,
+            )
+            .with_context(|| format!("patching {path}"))
         })();
 
         match result {

@@ -884,7 +884,7 @@ dependencies = [
 [[package]]
 name = "rabex-convert"
 version = "0.1.0"
-source = "git+https://github.com/jakobhellermann/rabex-env?branch=convert#33995cddb79ee979d4c60e8a1ad83acb96e6dd16"
+source = "git+https://github.com/jakobhellermann/rabex-env?branch=convert#97badc627adc47ace24b495d39e803aee09081ff"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -898,7 +898,7 @@ dependencies = [
 [[package]]
 name = "rabex-env"
 version = "0.1.0"
-source = "git+https://github.com/jakobhellermann/rabex-env?branch=convert#33995cddb79ee979d4c60e8a1ad83acb96e6dd16"
+source = "git+https://github.com/jakobhellermann/rabex-env?branch=convert#97badc627adc47ace24b495d39e803aee09081ff"
 dependencies = [
  "anyhow",
  "base64",
