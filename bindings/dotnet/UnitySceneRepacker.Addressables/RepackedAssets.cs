@@ -65,7 +65,7 @@ public sealed class RepackedAssets(
 
         var rules = rewriteRules?.Invoke() ?? [];
         var rm = Addressables.ResourceManager;
-        var repack = rm.StartOperation(new RepackOperation(() => {
+        var repack = rm.StartOperation(new RepackOperation(name, () => {
             lock (cacheLock) return RepackIntoCache(rules);
         }), default);
         processing = rm.CreateChainOperation(repack,
@@ -106,7 +106,7 @@ public sealed class RepackedAssets(
     private static AsyncOperationHandle<T> Failed<T>(string what, Exception cause) =>
         Addressables.ResourceManager.CreateCompletedOperationWithException<T>(default!, new Exception($"{what} failed", cause));
 
-    private sealed class RepackOperation(Func<(string catalogPath, string summary)> repack)
+    private sealed class RepackOperation(string name, Func<(string catalogPath, string summary)> repack)
         : AsyncOperationBase<string>, IUpdateReceiver {
         private Task<(string catalogPath, string summary)>? task;
         private bool completed;
@@ -124,7 +124,12 @@ public sealed class RepackedAssets(
             completed = true;
 
             if (task.IsFaulted) {
-                Complete(null!, false, task.Exception!.InnerException!);
+                var error = task.Exception!.InnerException!;
+                if (error is RepackException)
+                    Debug.LogError($"[UnitySceneRepacker] repacking '{name}' failed: {error.Message}");
+                else
+                    Debug.LogException(new Exception($"[UnitySceneRepacker] repacking '{name}' failed", error));
+                Complete(null!, false, error);
                 return;
             }
             var (catalogPath, summary) = task.Result;
